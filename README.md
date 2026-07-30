@@ -17,28 +17,79 @@ Pricing is controlled by OpenRouter and differs by model, output size, and refer
 
 ## Installation
 
-Clone this repository into `ComfyUI/custom_nodes`, install its dependencies in the same Python environment as ComfyUI, and restart ComfyUI:
+### ComfyUI Manager
+
+1. Start ComfyUI and open **Manager**.
+2. Select **Install Custom Nodes** (called **Custom Nodes Manager** in some versions).
+3. Search for `ComfyUI Flux OpenRouter Node` or `flux_openrouter_node`, then select **Install**.
+4. Wait for the installation queue to finish, restart ComfyUI, and refresh the browser.
+
+If the node does not appear in search, open **Install via Git URL** in Manager and enter:
+
+```text
+https://github.com/dkvvn/flux_openrouter_node.git
+```
+
+If Manager blocks Git URL or dependency installation, open its `config.ini` (the ComfyUI startup log prints the exact **ComfyUI-Manager config path**) and enable these options:
+
+```ini
+[default]
+allow_git_url_install = true
+allow_pip_install = true
+```
+
+Restart ComfyUI before trying the installation again. Current Manager versions normally keep this file under `ComfyUI/user/__manager/config.ini`.
+
+### Standard ComfyUI installation
+
+Clone the node into `ComfyUI/custom_nodes`, then install its dependencies with the same Python interpreter that runs ComfyUI:
 
 ```bash
-cd ComfyUI/custom_nodes/flux_openrouter_node
+cd /path/to/ComfyUI/custom_nodes
+git clone https://github.com/dkvvn/flux_openrouter_node.git
+cd flux_openrouter_node
 python -m pip install -e .
 ```
 
-Set `OPENROUTER_API_KEY` in the environment that launches ComfyUI, or connect the generator's `api_key` socket. Reading it through **Read Environment Variable** avoids storing the secret in workflow JSON or image metadata.
+If ComfyUI runs in a virtual environment, activate it before running the commands above. Restart ComfyUI after installation.
 
-Linux/macOS:
+### Windows portable installation
+
+Run these commands from the `ComfyUI_windows_portable` directory. The folder is named `python_embeded` in the official portable package:
+
+```powershell
+git clone https://github.com/dkvvn/flux_openrouter_node.git .\ComfyUI\custom_nodes\flux_openrouter_node
+.\python_embeded\python.exe -m pip install -e .\ComfyUI\custom_nodes\flux_openrouter_node
+```
+
+Restart ComfyUI with the usual portable launcher. After startup, confirm that **OpenRouter/image → FLUX.2 via OpenRouter** appears in the Add Node menu.
+
+### Configure the API key
+
+Create an OpenRouter key at [openrouter.ai/keys](https://openrouter.ai/keys). Set `OPENROUTER_API_KEY` in the environment that launches ComfyUI, or connect the generator's `api_key` socket. Reading it through **Read Environment Variable** avoids storing the secret in workflow JSON or image metadata.
+
+Linux/macOS, from the ComfyUI directory:
 
 ```bash
 export OPENROUTER_API_KEY="your-key"
 python main.py
 ```
 
-PowerShell:
+PowerShell, from the ComfyUI directory:
 
 ```powershell
 $env:OPENROUTER_API_KEY = "your-key"
 python main.py
 ```
+
+For Windows portable, set the variable before starting the launcher so ComfyUI inherits it:
+
+```powershell
+$env:OPENROUTER_API_KEY = "your-key"
+.\run_nvidia_gpu.bat
+```
+
+Environment variables set this way last only for the current terminal session. To keep the key across restarts, configure it in the service, shell profile, shortcut, or launcher that starts ComfyUI.
 
 ## Usage
 
