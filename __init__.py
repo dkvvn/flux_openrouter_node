@@ -8,9 +8,9 @@ __all__ = [
 
 __author__ = """Danila Vyacheslavovich"""
 __email__ = "109230884+dkvvn@users.noreply.github.com"
-__version__ = "0.0.1"
+__version__ = "0.5.0"
 
-from .src.flux_openrouter_node.nodes import NODE_CLASS_MAPPINGS
+from .src.flux_openrouter_node.nodes import NODE_CLASS_MAPPINGS  # type: ignore[import-not-found]
 from .src.flux_openrouter_node.nodes import NODE_DISPLAY_NAME_MAPPINGS
 
 WEB_DIRECTORY = "./web"

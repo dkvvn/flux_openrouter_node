@@ -1,67 +1,145 @@
-# ComfyUI Flux OpenRouter Node
+# ComfyUI FLUX.2 OpenRouter Node
 
-A Flux image generation node using OpenRouter for ComfyUI
+[Русская версия](README_RU.md)
 
-> [!NOTE]
-> This projected was created with a [cookiecutter](https://github.com/Comfy-Org/cookiecutter-comfy-extension) template. It helps you start writing custom nodes without worrying about the Python setup.
+Generate or edit images with every Black Forest Labs model currently listed on OpenRouter. The node calls OpenRouter only when ComfyUI explicitly executes it and returns a native ComfyUI `IMAGE`; use Preview Image or Save Image downstream.
 
-## Quickstart
+## Supported models
 
-1. Install [ComfyUI](https://docs.comfy.org/get_started).
-1. Install [ComfyUI-Manager](https://github.com/ltdrdata/ComfyUI-Manager)
-1. Look up this extension in ComfyUI-Manager. If you are installing manually, clone this repository under `ComfyUI/custom_nodes`.
-1. Restart ComfyUI.
+| Model | Best for | Reference images |
+| --- | --- | ---: |
+| `black-forest-labs/flux.2-klein-4b` | Fast, cost-efficient, high-throughput generation and editing | 0–4 |
+| `black-forest-labs/flux.2-max` | Highest quality, prompt understanding, and editing consistency | 0–8 |
+| `black-forest-labs/flux.2-flex` | Complex text, typography, fine details, and multi-reference editing | 0–8 |
+| `black-forest-labs/flux.2-pro` | Production balance of speed, quality, and reliable generation/editing up to 4 MP | 0–8 |
 
-# Features
+Pricing is controlled by OpenRouter and differs by model, output size, and reference-image megapixels. Check the live [Black Forest Labs model page](https://openrouter.ai/black-forest-labs) before generating.
 
-- A list of features
+## Installation
 
-## Develop
-
-To install the dev dependencies and pre-commit (will run the ruff hook), do:
+Clone this repository into `ComfyUI/custom_nodes`, install its dependencies in the same Python environment as ComfyUI, and restart ComfyUI:
 
 ```bash
-cd flux_openrouter_node
-pip install -e .[dev]
-pre-commit install
+cd ComfyUI/custom_nodes/flux_openrouter_node
+python -m pip install -e .
 ```
 
-The `-e` flag above will result in a "live" install, in the sense that any changes you make to your node extension will automatically be picked up the next time you run ComfyUI.
+Set `OPENROUTER_API_KEY` in the environment that launches ComfyUI, or connect the generator's `api_key` socket. Reading it through **Read Environment Variable** avoids storing the secret in workflow JSON or image metadata.
 
-## Publish to Github
+Linux/macOS:
 
-Install Github Desktop or follow these [instructions](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent) for ssh.
-
-1. Create a Github repository that matches the directory name. 
-2. Push the files to Git
+```bash
+export OPENROUTER_API_KEY="your-key"
+python main.py
 ```
-git add .
-git commit -m "project scaffolding"
-git push
-``` 
 
-## Writing custom nodes
+PowerShell:
 
-An example custom node is located in [node.py](src/flux_openrouter_node/nodes.py). To learn more, read the [docs](https://docs.comfy.org/essentials/custom_node_overview).
+```powershell
+$env:OPENROUTER_API_KEY = "your-key"
+python main.py
+```
 
+## Usage
 
-## Tests
+1. Add **OpenRouter/image → FLUX.2 via OpenRouter**.
+2. Enter instructions in the multiline `prompt` text input, or optionally connect a `STRING` from another node to `prompt_input`. A connected value overrides the text widget. Text-to-image requests require a prompt; reference-image edits may leave it empty.
+3. Optionally connect a `STRING` to `api_key`; otherwise the node reads `OPENROUTER_API_KEY` when it executes.
+4. Select a model, aspect ratio, output format, and seed.
+5. For image editing, connect independent sources directly to `image_1` through `image_8`. Assign their roles in the prompt, such as “copy the style from image 1 and the pose from image 2” or “merge the subjects from images 1–3.”
+6. Connect the output to Preview Image or Save Image, then queue the workflow.
 
-This repo contains unit tests written in Pytest in the `tests/` directory. It is recommended to unit test your custom node.
+The numbered sockets each accept one image, allow different dimensions, and preserve connection order. Start at `image_1` and connect without gaps. Klein 4B accepts at most four references; Max, Flex, and Pro accept at most eight. See `example_workflows/flux2_flex_style_pose.json` and `example_workflows/flux2_pro_merge_images.json` for direct multi-image wiring.
 
-- [build-pipeline.yml](.github/workflows/build-pipeline.yml) will run pytest and linter on any open PRs
-- [validate.yml](.github/workflows/validate.yml) will run [node-diff](https://github.com/Comfy-Org/node-diff) to check for breaking changes
+### Read the key from the environment
 
-## Publishing to Registry
+Add **OpenRouter/config → Read Environment Variable** and connect its output to `api_key`. Its `variable_name` defaults to `OPENROUTER_API_KEY`. The key is read only when the workflow executes and is not saved as a widget value.
 
-If you wish to share this custom node with others in the community, you can publish it to the registry. We've already auto-populated some fields in `pyproject.toml` under `tool.comfy`, but please double-check that they are correct.
+### Controls
 
-You need to make an account on https://registry.comfy.org and create an API key token.
+- **prompt:** optional multiline editing instructions. It is required when no reference image is connected.
+- **prompt_input:** optional connected `STRING` from another node. When connected, it overrides the `prompt` text widget.
+- **aspect_ratio:** `1:1`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9`, `9:16`, `21:9`, or `auto`.
+- **output_format:** `png` or `jpeg`. Both decode to a CPU `float32` BHWC ComfyUI image.
+- **seed:** sent on every request for reproducibility and explicit ComfyUI cache invalidation. Change the seed when you intend to purchase another generation.
+- **steps:** BFL provider passthrough option. `0` omits it; otherwise use 1–50.
+- **guidance:** BFL provider passthrough option. `0` omits it; otherwise use 1.5–10.
+- **safety_tolerance:** BFL moderation setting from 0 (strictest) to 5 (least strict).
 
-- [ ] Go to the [registry](https://registry.comfy.org). Login and create a publisher id (everything after the `@` sign on your registry profile). 
-- [ ] Add the publisher id into the pyproject.toml file.
-- [ ] Create an api key on the Registry for publishing from Github. [Instructions](https://docs.comfy.org/registry/publishing#create-an-api-key-for-publishing).
-- [ ] Add it to your Github Repository Secrets as `REGISTRY_ACCESS_TOKEN`.
+The equivalent OpenRouter request is:
 
-A Github action will run on every git push. You can also run the Github action manually. Full instructions [here](https://docs.comfy.org/registry/publishing). Join our [discord](https://discord.com/invite/comfyorg) if you have any questions!
+```python
+import os
+import requests
 
+response = requests.post(
+    "https://openrouter.ai/api/v1/images",
+    headers={
+        "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
+        "Content-Type": "application/json",
+    },
+    json={
+        "model": "black-forest-labs/flux.2-pro",
+        "prompt": "A serene mountain landscape at sunset with dramatic clouds",
+        "aspect_ratio": "16:9",
+        "output_format": "png",
+        "n": 1,
+        "seed": 42,
+        "provider": {
+            "options": {
+                "black-forest-labs": {
+                    "steps": 30,
+                    "guidance": 3,
+                    "safety_tolerance": 2,
+                }
+            }
+        },
+    },
+    timeout=(10, 300),
+)
+response.raise_for_status()
+image_base64 = response.json()["data"][0]["b64_json"]
+```
+
+## Cost, privacy, and caching
+
+- Executing the node sends the prompt, selected settings, and connected reference images to OpenRouter and Black Forest Labs.
+- Each uncached execution can spend OpenRouter credits. The node does not submit during import, schema discovery, or validation.
+- The node never retries paid POST requests automatically. A read timeout can be ambiguous: the provider may have accepted the request even though ComfyUI did not receive the result.
+- ComfyUI may reuse a cached result when all effective inputs are unchanged. Use the seed control to make a new paid generation intentional.
+- Prompts, image bytes, response bodies, and credentials are not logged or retained by the node.
+
+## Troubleshooting
+
+- **`Connect api_key or set OPENROUTER_API_KEY`:** connect a key string or set the variable in the process that launches ComfyUI and restart it.
+- **401:** the key is invalid or disabled.
+- **402:** the account lacks credits or hit its spending limit.
+- **403:** permission, moderation, or guardrail rejection.
+- **429/503:** wait for the reported `Retry-After` interval before manually queuing again.
+- **502:** the upstream model/provider failed. The node does not automatically retry because generation may cost money.
+- **Reference limit error:** reduce the connected image batch to four items for Klein 4B or eight for the other models.
+- **Multiple images:** connect one source per socket from `image_1` upward without gaps. Sources do not need matching dimensions, and the model limit applies to the total connected images.
+
+## Development
+
+Normal tests mock the HTTP boundary and never call OpenRouter:
+
+```bash
+python -m pip install -e ".[dev]"
+python -m ruff check .
+python -m ruff format --check .
+python -m pytest
+python -m mypy .
+pre-commit run --all-files
+```
+
+There are no live/spending tests.
+
+## Sources
+
+Implementation follows OpenRouter's live model capability records and dedicated Image API documentation:
+
+- [Black Forest Labs models on OpenRouter](https://openrouter.ai/black-forest-labs)
+- [OpenRouter Image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+- [FLUX.2 image editing](https://docs.bfl.ai/flux_2/flux2_image_editing)
+- [FLUX.2 text to image](https://docs.bfl.ai/flux_2/flux2_text_to_image)

@@ -1,118 +1,331 @@
+from __future__ import annotations
+
+import hashlib
+import os
 from inspect import cleandoc
-class Example:
-    """
-    A example node
+from typing import Any, TypedDict
 
-    Class methods
-    -------------
-    INPUT_TYPES (dict):
-        Tell the main program input parameters of nodes.
-    IS_CHANGED:
-        optional method to control when the node is re executed.
+from .openrouter import OpenRouterError, post_image_request, response_to_tensor, tensor_inputs_to_references
 
-    Attributes
-    ----------
-    RETURN_TYPES (`tuple`):
-        The type of each element in the output tulple.
-    RETURN_NAMES (`tuple`):
-        Optional: The name of each output in the output tulple.
-    FUNCTION (`str`):
-        The name of the entry-point method. For example, if `FUNCTION = "execute"` then it will run Example().execute()
-    OUTPUT_NODE ([`bool`]):
-        If this node is an output node that outputs a result/image from the graph. The SaveImage node is an example.
-        The backend iterates on these output nodes and tries to execute all their parents if their parent graph is properly connected.
-        Assumed to be False if not present.
-    CATEGORY (`str`):
-        The category the node should appear in the UI.
-    execute(s) -> tuple || None:
-        The entry point method. The name of this method must be the same as the value of property `FUNCTION`.
-        For example, if `FUNCTION = "execute"` then this method's name must be `execute`, if `FUNCTION = "foo"` then it must be `foo`.
+
+class ModelConfig(TypedDict):
+    max_references: int
+    provider_slug: str
+
+
+MODEL_CONFIG: dict[str, ModelConfig] = {
+    "black-forest-labs/flux.2-klein-4b": {
+        "max_references": 4,
+        "provider_slug": "black-forest-labs",
+    },
+    "black-forest-labs/flux.2-max": {
+        "max_references": 8,
+        "provider_slug": "black-forest-labs/us-3",
+    },
+    "black-forest-labs/flux.2-flex": {
+        "max_references": 8,
+        "provider_slug": "black-forest-labs/us-3",
+    },
+    "black-forest-labs/flux.2-pro": {
+        "max_references": 8,
+        "provider_slug": "black-forest-labs",
+    },
+}
+
+ASPECT_RATIOS = ("1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "21:9", "auto")
+OUTPUT_FORMATS = ("png", "jpeg")
+
+
+class FluxOpenRouterGenerate:
+    """Generate or edit an image with every Black Forest Labs model listed on OpenRouter.
+
+    Uses OpenRouter's paid Image API. The multiline prompt is optional for reference
+    edits but required for text-to-image requests. A connected prompt_input overrides the
+    text widget. Connect separate references to image_1 through image_8. Numbered references must start at image_1 without gaps. FLUX.2 Klein 4B
+    accepts up to four references and the other models accept up to eight. The API key
+    comes from the optional api_key input or OPENROUTER_API_KEY when this node executes.
     """
-    def __init__(self):
-        pass
 
     @classmethod
-    def INPUT_TYPES(s):
-        """
-            Return a dictionary which contains config for all input fields.
-            Some types (string): "MODEL", "VAE", "CLIP", "CONDITIONING", "LATENT", "IMAGE", "INT", "STRING", "FLOAT".
-            Input types "INT", "STRING" or "FLOAT" are special values for fields on the node.
-            The type can be a list for selection.
-
-            Returns: `dict`:
-                - Key input_fields_group (`string`): Can be either required, hidden or optional. A node class must have property `required`
-                - Value input_fields (`dict`): Contains input fields config:
-                    * Key field_name (`string`): Name of a entry-point method's argument
-                    * Value field_config (`tuple`):
-                        + First value is a string indicate the type of field or a list for selection.
-                        + Secound value is a config for type "INT", "STRING" or "FLOAT".
-        """
+    def INPUT_TYPES(cls) -> dict[str, Any]:
         return {
             "required": {
-                "image": ("Image", { "tooltip": "This is an image"}),
-                "int_field": ("INT", {
-                    "default": 0,
-                    "min": 0, #Minimum value
-                    "max": 4096, #Maximum value
-                    "step": 64, #Slider's step
-                    "display": "number" # Cosmetic only: display as "number" or "slider"
-                }),
-                "float_field": ("FLOAT", {
-                    "default": 1.0,
-                    "min": 0.0,
-                    "max": 10.0,
-                    "step": 0.01,
-                    "round": 0.001, #The value represeting the precision to round to, will be set to the step value by default. Can be set to False to disable rounding.
-                    "display": "number"}),
-                "print_to_screen": (["enable", "disable"],),
-                "string_field": ("STRING", {
-                    "multiline": False, #True if you want the field to look like the one on the ClipTextEncode node
-                    "default": "Hello World!"
-                }),
+                "model": (
+                    tuple(MODEL_CONFIG),
+                    {
+                        "default": "black-forest-labs/flux.2-pro",
+                        "tooltip": "Klein 4B is fastest; Max prioritizes quality; Flex excels at typography; Pro balances quality and speed.",
+                    },
+                ),
+                "aspect_ratio": (
+                    ASPECT_RATIOS,
+                    {
+                        "default": "1:1",
+                        "tooltip": "Output aspect ratio supported by all four OpenRouter BFL endpoints.",
+                    },
+                ),
+                "output_format": (
+                    OUTPUT_FORMATS,
+                    {
+                        "default": "png",
+                        "tooltip": "Raster format requested from OpenRouter. The node always returns a ComfyUI IMAGE tensor.",
+                    },
+                ),
+                "seed": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 0xFFFFFFFFFFFFFFFF,
+                        "control_after_generate": True,
+                        "tooltip": "Seed sent to OpenRouter. Change it to intentionally request another paid generation.",
+                    },
+                ),
+                "steps": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 50,
+                        "tooltip": "BFL provider option. Use 0 to leave it unset, or 1-50 to override the provider default.",
+                    },
+                ),
+                "guidance": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 10.0,
+                        "step": 0.1,
+                        "tooltip": "BFL provider option. Use 0 to leave it unset, or 1.5-10 to control prompt adherence.",
+                    },
+                ),
+                "safety_tolerance": (
+                    "INT",
+                    {
+                        "default": 2,
+                        "min": 0,
+                        "max": 5,
+                        "tooltip": "BFL moderation tolerance: 0 is strictest and 5 is least strict.",
+                    },
+                ),
+            },
+            "optional": {
+                "prompt": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "tooltip": "Optional editing instructions. A prompt is required when no reference image is connected.",
+                    },
+                ),
+                "prompt_input": (
+                    "STRING",
+                    {
+                        "forceInput": True,
+                        "tooltip": "Optional prompt from another node. Overrides the prompt text widget when connected.",
+                    },
+                ),
+                "api_key": (
+                    "STRING",
+                    {
+                        "forceInput": True,
+                        "tooltip": "Optional OpenRouter API key. Connect Read Environment Variable to keep the key out of workflow JSON.",
+                    },
+                ),
+                **{
+                    f"image_{index}": (
+                        "IMAGE",
+                        {
+                            "tooltip": f"Optional single reference image {index}. Use the same number in the prompt to assign style, pose, subject, or merge roles.",
+                        },
+                    )
+                    for index in range(1, 9)
+                },
             },
         }
 
     RETURN_TYPES = ("IMAGE",)
-    #RETURN_NAMES = ("image_output_name",)
+    RETURN_NAMES = ("image",)
     DESCRIPTION = cleandoc(__doc__)
-    FUNCTION = "test"
+    FUNCTION = "generate"
+    CATEGORY = "OpenRouter/image"
 
-    #OUTPUT_NODE = False
-    #OUTPUT_TOOLTIPS = ("",) # Tooltips for the output node
+    @classmethod
+    def VALIDATE_INPUTS(
+        cls,
+        model: str,
+        aspect_ratio: str,
+        output_format: str,
+        seed: int,
+        steps: int,
+        guidance: float,
+        safety_tolerance: int,
+        prompt: str = "",
+    ) -> bool | str:
+        try:
+            cls._validate(model, aspect_ratio, output_format, seed, steps, guidance, safety_tolerance, prompt)
+        except OpenRouterError as error:
+            return str(error)
+        return True
 
-    CATEGORY = "Example"
+    def generate(
+        self,
+        model: str,
+        aspect_ratio: str,
+        output_format: str,
+        seed: int,
+        steps: int,
+        guidance: float,
+        safety_tolerance: int,
+        prompt: str = "",
+        prompt_input: str | None = None,
+        api_key: str | None = None,
+        image_1: Any | None = None,
+        image_2: Any | None = None,
+        image_3: Any | None = None,
+        image_4: Any | None = None,
+        image_5: Any | None = None,
+        image_6: Any | None = None,
+        image_7: Any | None = None,
+        image_8: Any | None = None,
+    ) -> tuple[Any]:
+        resolved_prompt = prompt if prompt_input is None else prompt_input
+        self._validate(model, aspect_ratio, output_format, seed, steps, guidance, safety_tolerance, resolved_prompt)
 
-    def test(self, image, string_field, int_field, float_field, print_to_screen):
-        if print_to_screen == "enable":
-            print(f"""Your input contains:
-                string_field aka input text: {string_field}
-                int_field: {int_field}
-                float_field: {float_field}
-            """)
-        #do some processing on the image, in this example I just invert it
-        image = 1.0 - image
-        return (image,)
+        resolved_api_key = api_key.strip() if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "").strip()
+        if not resolved_api_key:
+            raise OpenRouterError("Connect api_key or set OPENROUTER_API_KEY in the environment that starts ComfyUI.")
 
+        config = MODEL_CONFIG[model]
+        provider_options: dict[str, int | float] = {"safety_tolerance": safety_tolerance}
+        if steps:
+            provider_options["steps"] = steps
+        if guidance:
+            provider_options["guidance"] = guidance
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "aspect_ratio": aspect_ratio,
+            "output_format": output_format,
+            "n": 1,
+            "seed": seed,
+            "provider": {
+                "options": {
+                    config["provider_slug"]: provider_options,
+                }
+            },
+        }
+        numbered_inputs = (image_1, image_2, image_3, image_4, image_5, image_6, image_7, image_8)
+        if any(image is not None for image in numbered_inputs):
+            first_gap = next((index for index, image in enumerate(numbered_inputs) if image is None), len(numbered_inputs))
+            if any(image is not None for image in numbered_inputs[first_gap + 1 :]):
+                raise OpenRouterError("Numbered image connections must start at image_1 and have no gaps.")
+            for index, image in enumerate(numbered_inputs[:first_gap], start=1):
+                if image is None or not hasattr(image, "shape") or len(image.shape) != 4:
+                    raise OpenRouterError(f"image_{index} must be a ComfyUI IMAGE in BHWC layout.")
+                if int(image.shape[0]) != 1:
+                    raise OpenRouterError(f"image_{index} must contain exactly one image.")
+
+        reference_inputs = [image for image in numbered_inputs if image is not None]
+        if not resolved_prompt.strip() and not reference_inputs:
+            raise OpenRouterError("Prompt is required when no reference image is connected.")
+        if resolved_prompt.strip():
+            payload["prompt"] = resolved_prompt.strip()
+        if reference_inputs:
+            payload["input_references"] = tensor_inputs_to_references(reference_inputs, config["max_references"])
+
+        result = post_image_request(resolved_api_key, payload)
+        return (response_to_tensor(result),)
+
+    @staticmethod
+    def _validate(
+        model: str,
+        aspect_ratio: str,
+        output_format: str,
+        seed: int,
+        steps: int,
+        guidance: float,
+        safety_tolerance: int,
+        prompt: str,
+    ) -> None:
+        if not isinstance(prompt, str):
+            raise OpenRouterError("Prompt must be text.")
+        if model not in MODEL_CONFIG:
+            raise OpenRouterError("Unsupported Black Forest Labs model.")
+        if aspect_ratio not in ASPECT_RATIOS:
+            raise OpenRouterError("Unsupported aspect ratio for this OpenRouter model.")
+        if output_format not in OUTPUT_FORMATS:
+            raise OpenRouterError("Unsupported output format for this OpenRouter model.")
+        if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 0xFFFFFFFFFFFFFFFF:
+            raise OpenRouterError("Seed must be an integer from 0 through 18446744073709551615.")
+        if not isinstance(steps, int) or isinstance(steps, bool) or not 0 <= steps <= 50:
+            raise OpenRouterError("Steps must be 0 (provider default) or an integer from 1 through 50.")
+        if not isinstance(guidance, (int, float)) or isinstance(guidance, bool) or guidance < 0 or guidance > 10:
+            raise OpenRouterError("Guidance must be 0 (provider default) or a number from 1.5 through 10.")
+        if 0 < guidance < 1.5:
+            raise OpenRouterError("Guidance must be 0 (provider default) or a number from 1.5 through 10.")
+        if not isinstance(safety_tolerance, int) or isinstance(safety_tolerance, bool) or not 0 <= safety_tolerance <= 5:
+            raise OpenRouterError("Safety tolerance must be an integer from 0 through 5.")
+
+
+class FluxOpenRouterReadEnv:
+    """Read an environment variable when the node executes.
+
+    Connect the output directly to api_key. Do not connect secrets to nodes that log text
+    or embed it in workflow or image metadata.
     """
-        The node will always be re executed if any of the inputs change but
-        this method can be used to force the node to execute again even when the inputs don't change.
-        You can make this node return a number or a string. This value will be compared to the one returned the last time the node was
-        executed, if it is different the node will be executed again.
-        This method is used in the core repo for the LoadImage node where they return the image hash as a string, if the image hash
-        changes between executions the LoadImage node is executed again.
-    """
-    #@classmethod
-    #def IS_CHANGED(s, image, string_field, int_field, float_field, print_to_screen):
-    #    return ""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {
+                "variable_name": (
+                    "STRING",
+                    {
+                        "default": "OPENROUTER_API_KEY",
+                        "multiline": False,
+                        "tooltip": "Environment variable to read at execution time.",
+                    },
+                ),
+            }
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("value",)
+    DESCRIPTION = cleandoc(__doc__)
+    FUNCTION = "read"
+    CATEGORY = "OpenRouter/config"
+
+    def read(self, variable_name: str) -> tuple[str]:
+        name = self._validate_name(variable_name)
+        if name not in os.environ:
+            raise OpenRouterError(f"Environment variable {name!r} is not set.")
+        return (os.environ[name],)
+
+    @classmethod
+    def IS_CHANGED(cls, variable_name: str) -> str:
+        name = cls._validate_name(variable_name)
+        value = os.environ.get(name)
+        cache_value = "missing" if value is None else f"set:{value}"
+        return hashlib.sha256(cache_value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _validate_name(variable_name: str) -> str:
+        if not isinstance(variable_name, str) or not variable_name.strip():
+            raise OpenRouterError("Environment variable name must not be empty.")
+        name = variable_name.strip()
+        if len(name) > 256 or "\x00" in name or "=" in name:
+            raise OpenRouterError("Environment variable name is invalid.")
+        return name
 
 
-# A dictionary that contains all nodes you want to export with their names
-# NOTE: names should be globally unique
 NODE_CLASS_MAPPINGS = {
-    "Example": Example
+    "FluxOpenRouterGenerate": FluxOpenRouterGenerate,
+    "FluxOpenRouterReadEnv": FluxOpenRouterReadEnv,
 }
 
-# A dictionary that contains the friendly/humanly readable titles for the nodes
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "Example": "Example Node"
+    "FluxOpenRouterGenerate": "FLUX.2 via OpenRouter",
+    "FluxOpenRouterReadEnv": "Read Environment Variable",
 }
